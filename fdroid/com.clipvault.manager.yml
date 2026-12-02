@@ -15,9 +15,9 @@ Repo: https://github.com/bilboo00/ClipVault
 Binaries: https://github.com/bilboo00/ClipVault/releases/download/v%v/app-release.apk
 
 Builds:
-  - versionName: 1.2.2
-    versionCode: 6
-    commit: dad8201659aca0d19f804eeab94a308313fc0b8a
+  - versionName: 1.2.3
+    versionCode: 7
+    commit: 7bbc9343cb04972ec70ee049b120bc7d0fdb5f5f
     subdir: app
     gradle:
       - yes
@@ -26,5 +26,5 @@ AllowedAPKSigningKeys: 82c5e5d658a342588786996e7cd9201daff54e700ddd286078eca840e
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.2.2
-CurrentVersionCode: 6
+CurrentVersion: 1.2.3
+CurrentVersionCode: 7
