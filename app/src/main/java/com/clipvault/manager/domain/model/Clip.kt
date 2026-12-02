@@ -31,6 +31,32 @@ data class Clip(
     val hasUseLimit: Boolean
         get() = useLimit != null
 
+    /**
+     * Full entity mapping, including the metadata that only matters once a
+     * clip has been saved: image path, notes, expiry, use limit/count and
+     * the lock flag. Undo paths must round-trip every field — a partial
+     * copy silently unlocks a deleted clip and drops its notes on restore.
+     *
+     * [sortOrder] isn't part of [Clip] (it's an ordering detail of the
+     * pinned tray), so callers that can read the authoritative row — see
+     * `HomeViewModel.delete` — should restore that instead of this copy.
+     */
+    fun toEntity(): ClipEntity = ClipEntity(
+        id = id,
+        content = content,
+        type = type,
+        isPinned = isPinned,
+        isFavorite = isFavorite,
+        createdAt = createdAt,
+        sourceLabel = sourceLabel,
+        imageUri = imageUri,
+        notes = notes,
+        expiresAt = expiresAt,
+        useLimit = useLimit,
+        useCount = useCount,
+        isLocked = isLocked
+    )
+
     companion object {
         const val LOCKED_PLACEHOLDER = "Locked"
 

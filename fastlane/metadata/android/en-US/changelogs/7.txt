@@ -1,0 +1,7 @@
+- Capture now works on non-English devices (the copy/paste toolbar is localised)
+- App lock re-engages when you leave the app, and covers the widget copy button
+- Widget hides clips if the "mask sensitive content" setting can't be read
+- Undo after deleting a clip restores its notes, lock, expiry and image
+- Sensitive clips are never saved from the quick-settings tile or bubble
+- Import refuses oversized files instead of crashing
+- Fixed: bulk pin now refreshes the widget, image clips no longer save as text

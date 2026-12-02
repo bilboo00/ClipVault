@@ -22,8 +22,16 @@ import com.clipvault.manager.data.local.entity.TagEntity
 import com.clipvault.manager.data.local.entity.UrlPreviewEntity
 
 class ClipTypeConverter {
+    /**
+     * Unknown values fall back to [ClipType.TEXT] instead of throwing. Room
+     * runs this while materialising rows, so an unrecognised `type` (a
+     * downgrade from a newer build, a half-imported backup, or local
+     * corruption) used to abort the whole query and crash the process — an
+     * entire history becoming unreadable over one bad cell.
+     */
     @TypeConverter
-    fun toClipType(value: String): ClipType = ClipType.valueOf(value)
+    fun toClipType(value: String): ClipType =
+        runCatching { ClipType.valueOf(value) }.getOrDefault(ClipType.TEXT)
 
     @TypeConverter
     fun fromClipType(type: ClipType): String = type.name

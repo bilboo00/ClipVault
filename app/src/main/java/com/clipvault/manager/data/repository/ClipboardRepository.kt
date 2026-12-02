@@ -439,6 +439,10 @@ class ClipboardRepository @Inject constructor(
         } else {
             dao.setSortOrderBulk(ids, 0)
         }
+        // The widget renders its own Pinned/Recent split from the clips table —
+        // without this it kept showing the pre-toggle state until the 30-minute
+        // update cycle. Debounced, so a multi-select batch is one refresh.
+        if (updated > 0) refreshWidget()
         updated
     }
 

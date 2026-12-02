@@ -245,7 +245,10 @@ class ClipboardGlanceWidget : GlanceAppWidget() {
             val prefs = context.settingsDataStore.data.first()
             prefs[KEY_MASK] == true || prefs[KEY_BIOMETRIC] == true
         } catch (_: Exception) {
-            false
+            // Fail CLOSED: if the preference can't be read we must not render
+            // clip contents on the home screen. Showing them because a read
+            // failed would defeat the setting the user turned on.
+            true
         }
 
     companion object {
@@ -264,6 +267,20 @@ class CopyClipAction : ActionCallback {
     ) {
         val clipId = parameters[ClipboardGlanceWidget.CLIP_ID_KEY] ?: return
         try {
+            // The app lock must cover the widget too: masking hides the text on
+            // the tile, but the copy button would otherwise hand the real
+            // contents to the clipboard with no authentication. Send the user
+            // to the (locked) app instead of copying.
+            val prefs = context.settingsDataStore.data.first()
+            if (prefs[KEY_BIOMETRIC] == true) {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(context, MainActivity::class.java)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+                return
+            }
             val db = widgetDatabase(context)
             val clip = db.clipDao().getById(clipId) ?: return
             if (clip.isLocked) return

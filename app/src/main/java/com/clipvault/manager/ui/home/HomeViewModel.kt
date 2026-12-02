@@ -15,7 +15,6 @@ import com.clipvault.manager.domain.PasteQueueManager
 import com.clipvault.manager.domain.model.Clip
 import com.clipvault.manager.service.ClipboardMonitorService
 import com.clipvault.manager.util.ClipUtils
-import android.content.ClipboardManager
 import android.content.Context
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -320,7 +319,12 @@ class HomeViewModel @Inject constructor(
     }
 
     fun delete(clip: Clip) = viewModelScope.launch {
-        val entity = toEntity(clip)
+        // Load the authoritative row BEFORE deleting so Undo restores every
+        // field. The display model (Clip) is fine for rendering but the old
+        // hand-rolled mapping dropped notes, expiry, use limit/count, the
+        // image path and the lock flag — undoing a delete silently unlocked
+        // the clip and lost its metadata.
+        val entity = repository.getByIds(listOf(clip.id)).firstOrNull() ?: clip.toEntity()
         repository.delete(clip.id)
         _events.emit(HomeEvent.Deleted(entity))
     }
@@ -351,16 +355,13 @@ class HomeViewModel @Inject constructor(
      */
     suspend fun saveCurrentClipboardNow(silent: Boolean = false) {
         if (!silent) saving.value = true
-        val (content, sensitive) = withContext(Dispatchers.IO) {
-            try {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip
-                val text = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                text to ClipUtils.isMarkedSensitive(clip)
-            } catch (_: SecurityException) {
-                "" to false
-            }
+        val snapshot = withContext(Dispatchers.IO) {
+            // Shared with the capture services so the sensitivity rule lives in
+            // exactly one place (see ClipUtils.readPrimaryClip).
+            runCatching { ClipUtils.readPrimaryClip(context) }.getOrNull()
         }
+        val content = snapshot?.text.orEmpty()
+        val sensitive = snapshot?.isSensitive == true
         // Clips marked EXTRA_IS_SENSITIVE (password managers, Android 13+)
         // must never reach history — skip save, suppression bookkeeping and
         // all DB work, and tell the user when they tapped Save themselves.
@@ -478,14 +479,4 @@ class HomeViewModel @Inject constructor(
         else ClipboardMonitorService.stop(context)
         _events.emit(if (now) HomeEvent.MonitoringPaused else HomeEvent.MonitoringResumed)
     }
-
-    private fun toEntity(clip: Clip) = ClipEntity(
-        id = clip.id,
-        content = clip.content,
-        type = clip.type,
-        isPinned = clip.isPinned,
-        isFavorite = clip.isFavorite,
-        createdAt = clip.createdAt,
-        sourceLabel = clip.sourceLabel
-    )
 }

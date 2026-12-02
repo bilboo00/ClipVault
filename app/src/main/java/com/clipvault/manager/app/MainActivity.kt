@@ -1,8 +1,6 @@
 package com.clipvault.manager.app
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -21,17 +19,20 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -45,6 +46,7 @@ import androidx.navigation.navArgument
 import com.clipvault.manager.data.repository.ClipboardRepository
 import com.clipvault.manager.data.preferences.SettingsManager
 import com.clipvault.manager.data.security.BiometricManager
+import com.clipvault.manager.util.ClipUtils
 import com.clipvault.manager.util.ImageCopier
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.clipvault.manager.ui.detail.ClipDetailScreen
@@ -154,6 +156,26 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 if (!appLocked) hasPromptedThisLock = false
+            }
+
+            // Re-engage the biometric gate whenever the app leaves the
+            // foreground. `appLocked` is only ever initialised from the
+            // preference and cleared on a successful unlock, so without this
+            // one unlock left the app open for the whole process lifetime —
+            // Recents, a screen lock/unlock, or an hour in the background all
+            // returned to an unlocked ClipVault. Re-locking on ON_STOP is the
+            // "require biometric to open" contract; it also covers returning
+            // from the share sheet, a browser, or the app switcher.
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, requireBiometric) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP && requireBiometric) {
+                        appLocked = true
+                        hasPromptedThisLock = false
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
             ClipboardManagerTheme(
@@ -418,15 +440,18 @@ class MainActivity : FragmentActivity() {
 
     private fun readAndSaveClipboard() {
         try {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            val clip: ClipData? = cm.primaryClip
-            if (clip == null || clip.itemCount == 0) return
-            val text = clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+            // Reached from the QS tile and the floating bubble (EXTRA_FROM_TILE /
+            // EXTRA_FROM_BUBBLE). Must honour the same sensitive-clip rule as
+            // every other capture path — password managers mark their clips
+            // EXTRA_IS_SENSITIVE and they must never reach history.
+            val snapshot = ClipUtils.readPrimaryClip(this) ?: return
+            if (snapshot.isSensitive) return
+            val text = snapshot.text
             if (text.isNotBlank()) {
                 lifecycleScope.launch { repository.saveIfNew(text, sourceLabel = "launch") }
             }
-        } catch (_: SecurityException) {
-            // Defensive
+        } catch (_: Exception) {
+            // Defensive — clipboard reads can fail on some OEMs
         }
     }
 

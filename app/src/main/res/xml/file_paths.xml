@@ -2,9 +2,12 @@
 <paths>
     <!-- Only the images subdirectory is exposed, so a FileProvider URI can
          never mint a path to arbitrary files under filesDir (e.g. the
-         clipboard database or settings DataStore files). -->
+         clipboard database or settings DataStore files).
+
+         Deliberately NO <cache-path> and NO root <files-path>: exports are
+         written straight to the user-selected SAF document, so the app never
+         needs to serve anything out of cacheDir. Keeping the cache root
+         exposed would make every file the app ever caches shareable by URI
+         for no benefit. -->
     <files-path name="clip_images" path="images/" />
-    <!-- cacheDir holds streaming exports from ClipExporter.exportClipsStream;
-         exposing the cache root lets FileProvider serve share-sheet URIs. -->
-    <cache-path name="exports" path="." />
 </paths>

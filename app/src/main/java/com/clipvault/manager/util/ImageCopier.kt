@@ -32,12 +32,12 @@ object ImageCopier {
      * returns the path or null. Rejects oversized and undecodable content.
      */
     fun copyToInternalStorage(context: Context, sourceUri: Uri): String? {
+        val imagesDir = File(context.filesDir, "images")
+        val fileName = "clip_${System.currentTimeMillis()}_${counter.incrementAndGet()}.png"
+        val file = File(imagesDir, fileName)
         return try {
             val inputStream = context.contentResolver.openInputStream(sourceUri) ?: return null
-            val imagesDir = File(context.filesDir, "images")
             if (!imagesDir.exists() && !imagesDir.mkdirs()) return null
-            val fileName = "clip_${System.currentTimeMillis()}_${counter.incrementAndGet()}.png"
-            val file = File(imagesDir, fileName)
             inputStream.use { input ->
                 file.outputStream().use { output ->
                     var total = 0L
@@ -46,7 +46,14 @@ object ImageCopier {
                         val read = input.read(buffer)
                         if (read == -1) break
                         total += read
-                        if (total > MAX_IMAGE_BYTES) return null
+                        if (total > MAX_IMAGE_BYTES) {
+                            // Bail out and remove the partial file: it is not a
+                            // valid clip image, and leaving it behind only made
+                            // the orphan sweep (and the image quota) do the work
+                            // later.
+                            file.delete()
+                            return null
+                        }
                         output.write(buffer, 0, read)
                     }
                 }
@@ -61,6 +68,8 @@ object ImageCopier {
             }
             file.absolutePath
         } catch (_: Exception) {
+            // Never leave a half-written file behind on any failure path.
+            runCatching { file.delete() }
             null
         }
     }

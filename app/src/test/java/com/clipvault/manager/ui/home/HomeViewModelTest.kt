@@ -10,6 +10,7 @@ import app.cash.turbine.test
 import com.clipvault.manager.FakeClipPagingSource
 import com.clipvault.manager.MainDispatcherRule
 import com.clipvault.manager.clipEntity
+import com.clipvault.manager.data.local.entity.ClipEntity
 import com.clipvault.manager.data.local.entity.ClipType
 import com.clipvault.manager.data.preferences.SettingsManager
 import com.clipvault.manager.data.repository.ClipboardRepository
@@ -24,8 +25,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.just
 import io.mockk.Runs
+import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceTimeBy
@@ -130,6 +135,7 @@ class HomeViewModelTest {
     @Test
     fun delete_emitsDeletedEventAndUndoRestores() = runTest(mainRule.testDispatcher) {
         val clip = Clip.Companion.fromEntity(clipEntity(id = 5, content = "bye"))
+        coEvery { repository.getByIds(listOf(5)) } returns emptyList()
         coJustRun { repository.delete(5) }
         coJustRun { repository.insertForUndo(any()) }
 
@@ -142,6 +148,70 @@ class HomeViewModelTest {
             coVerify { repository.insertForUndo(any()) }
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun delete_preservesEveryFieldForUndo() = runTest(mainRule.testDispatcher) {
+        // A clip carrying every piece of metadata the entity can hold: image,
+        // notes, expiry, use limit, use count and the lock flag.
+        val clip = Clip.Companion.fromEntity(
+            clipEntity(
+                id = 9,
+                content = "hunter2",
+                imageUri = "/data/images/clip_1.png",
+                notes = "remember me",
+                expiresAt = 1_800_000_000_000L,
+                useLimit = 4,
+                useCount = 2,
+                isLocked = true
+            )
+        )
+        coEvery { repository.getByIds(listOf(9)) } returns emptyList()
+        coJustRun { repository.delete(9) }
+        val restored = slot<ClipEntity>()
+        coEvery { repository.insertForUndo(capture(restored)) } just Runs
+
+        vm.events.test {
+            vm.delete(clip)
+            val deleted = awaitItem()
+            assertTrue(deleted is HomeEvent.Deleted)
+            vm.undoDelete((deleted as HomeEvent.Deleted).clip)
+            advanceUntilIdle()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // Undo must restore the whole clip, not a lossy display-only copy.
+        val entity = restored.captured
+        assertEquals("hunter2", entity.content)
+        assertEquals("/data/images/clip_1.png", entity.imageUri)
+        assertEquals("remember me", entity.notes)
+        assertEquals(1_800_000_000_000L, entity.expiresAt)
+        assertEquals(4, entity.useLimit)
+        assertEquals(2, entity.useCount)
+        assertTrue(entity.isLocked)
+    }
+
+    @Test
+    fun delete_undoRestoresDatabaseRowInsteadOfRebuildingIt() = runTest(mainRule.testDispatcher) {
+        val stored = clipEntity(id = 3, content = "from db", notes = "keep", isLocked = true)
+        val clip = Clip.Companion.fromEntity(stored)
+        coEvery { repository.getByIds(listOf(3)) } returns listOf(stored)
+        coJustRun { repository.delete(3) }
+        val restored = slot<ClipEntity>()
+        coEvery { repository.insertForUndo(capture(restored)) } just Runs
+
+        vm.events.test {
+            vm.delete(clip)
+            val deleted = awaitItem()
+            assertTrue(deleted is HomeEvent.Deleted)
+            vm.undoDelete((deleted as HomeEvent.Deleted).clip)
+            advanceUntilIdle()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // The authoritative row (including its sortOrder) is what gets restored.
+        assertEquals(stored, restored.captured)
+        coVerify { repository.getByIds(listOf(3)) }
     }
 
     @Test
@@ -186,12 +256,28 @@ class HomeViewModelTest {
         coEvery { urlPreviewRepository.refresh("https://x.test") } returns null
 
         vm.fetchUrlTitle(1, "https://x.test")
-        advanceUntilIdle()
+        // fetchUrlTitle awaits a real Dispatchers.IO coroutine, so
+        // advanceUntilIdle() alone cannot observe its completion — wait on the
+        // public titleMap instead (the entry is written, with a null value,
+        // only once the fetch resolves). Keeps this deterministic under load.
+        waitUntil { vm.titleMap.containsKey(1) }
 
         // Negative cached: second call must not hit the repository again.
         vm.fetchUrlTitle(1, "https://x.test")
         advanceUntilIdle()
         coVerify(exactly = 1) { urlPreviewRepository.refresh("https://x.test") }
+    }
+
+    /**
+     * Polls [condition] in real time. `delay` on a real dispatcher (IO) is
+     * wall-clock, unlike the virtual test scheduler, so this can observe work
+     * that escaped into `Dispatchers.IO`.
+     */
+    private suspend fun waitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            withContext(Dispatchers.IO) { delay(10) }
+        }
     }
 
     @Test
@@ -223,8 +309,12 @@ class HomeViewModelTest {
         val clip = mockk<ClipData>()
         every { clip.description } returns desc
         every { clip.itemCount } returns 1
-        val item = mockk<ClipData.Item>()
+        val item = mockk<ClipData.Item>(relaxed = true)
         every { clip.getItemAt(0) } returns item
+        // readPrimaryClip prefers the plain-text payload and only falls back to
+        // coerceToText when the item carries no URI.
+        every { item.text } returns text
+        every { item.uri } returns null
         every { item.coerceToText(any()) } returns text
         val cm = mockk<ClipboardManager>()
         every { cm.primaryClip } returns clip

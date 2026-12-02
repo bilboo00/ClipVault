@@ -1,12 +1,8 @@
 package com.clipvault.manager.data.export
 
-import android.content.Context
-import androidx.core.content.FileProvider
 import com.clipvault.manager.data.local.entity.ClipEntity
 import java.io.BufferedWriter
-import java.io.File
 import java.io.OutputStream
-import java.io.StringWriter
 import java.io.Writer
 
 enum class ExportFormat(val extension: String, val mimeType: String) {
@@ -22,20 +18,6 @@ object ClipExporter {
         val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
             .format(java.util.Date(timestamp))
         return "clipvault_export_$ts.${format.extension}"
-    }
-
-    /**
-     * Backwards-compatible String-returning export. Kept so the existing
-     * SettingsScreen Compose flow continues to compile and write to a
-     * user-selected destination URI; internally uses the streaming path
-     * (StringWriter → BufferedWriter) so memory usage is the same as the
-     * direct streaming overload. New callers should prefer
-     * [export] to [OutputStream] / [Writer] or [exportClipsStream].
-     */
-    fun export(clips: List<ClipEntity>, format: ExportFormat): String {
-        val sw = StringWriter()
-        export(clips, format, sw)
-        return sw.toString()
     }
 
     /**
@@ -56,26 +38,6 @@ object ClipExporter {
             ExportFormat.PLAIN_TEXT -> writePlainText(clips, w)
         }
         w.flush()
-    }
-
-    /**
-     * Streams [clips] to a file in the app's cache directory and returns a
-     * FileProvider content:// URI suitable for [Intent.ACTION_SEND]. Caller
-     * must hold the URI grant; cache files are best-effort and may be
-     * trimmed by the system, so prefer sharing immediately after.
-     */
-    fun exportClipsStream(
-        clips: List<ClipEntity>,
-        format: ExportFormat,
-        context: Context
-    ): android.net.Uri {
-        val file = File(context.cacheDir, suggestedFileName(format))
-        file.outputStream().use { out -> export(clips, format, out) }
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
     }
 
     private fun writeCsv(clips: List<ClipEntity>, w: Writer) {

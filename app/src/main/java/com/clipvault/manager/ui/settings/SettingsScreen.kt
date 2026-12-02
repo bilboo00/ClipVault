@@ -106,6 +106,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Upper bound on an imported history file. A normal export is a few hundred KB;
+ * this only exists so a corrupt or hostile selection can't exhaust memory
+ * before the JSON parser runs.
+ */
+private const val MAX_IMPORT_BYTES = 8L * 1024 * 1024
+
 @Composable
 fun SettingsScreen(
     onNavigate: (String) -> Unit = {},
@@ -144,10 +151,17 @@ fun SettingsScreen(
                 isExporting = true
                 try {
                     val clips = viewModel.exportAllClips()
-                    val content = com.clipvault.manager.data.export.ClipExporter.export(clips, selectedExportFormat)
+                    // Stream straight into the user-selected document. The
+                    // String-returning overload materialises the whole export
+                    // (multi-MB for a large history) in memory just to call
+                    // toByteArray() — that path is for tests, not for the UI.
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(content.toByteArray())
+                            com.clipvault.manager.data.export.ClipExporter.export(
+                                clips,
+                                selectedExportFormat,
+                                stream
+                            )
                         }
                     }
                     exportMessage = "Exported ${clips.size} clips as ${selectedExportFormat.extension.uppercase()}"
@@ -167,12 +181,29 @@ fun SettingsScreen(
             coroutineScope.launch {
                 try {
                     val clips = withContext(Dispatchers.IO) {
+                        // Read with a hard cap instead of readText(): the file
+                        // comes from the system picker, so a multi-GB or
+                        // malformed selection would otherwise OOM the process
+                        // before the JSON parser ever sees it.
                         val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-                            stream.bufferedReader().readText()
+                            val buffer = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(8 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val read = stream.read(chunk)
+                                if (read == -1) break
+                                total += read
+                                if (total > MAX_IMPORT_BYTES) {
+                                    throw Exception(
+                                        "File is too large (max ${MAX_IMPORT_BYTES / 1024 / 1024} MB)"
+                                    )
+                                }
+                                buffer.write(chunk, 0, read)
+                            }
+                            buffer.toString("UTF-8")
                         } ?: throw Exception("Could not read file")
-                        if (raw.trimStart().startsWith("[")) {
-                            com.clipvault.manager.data.export.ClipJsonExporter.importFromJson(raw)
-                        } else if (raw.trimStart().startsWith("{")) {
+                        val trimmed = raw.trimStart()
+                        if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
                             com.clipvault.manager.data.export.ClipJsonExporter.importFromJson(raw)
                         } else {
                             throw Exception("Only JSON exports are supported for import.")

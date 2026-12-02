@@ -2,13 +2,10 @@ package com.clipvault.manager.ui.settings
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.clipvault.manager.data.export.ClipExporter
-import com.clipvault.manager.data.export.ExportFormat
 import com.clipvault.manager.data.local.dao.DuplicateGroup
 import com.clipvault.manager.data.local.entity.ClipEntity
 import com.clipvault.manager.data.preferences.SettingsManager
@@ -232,24 +229,6 @@ class SettingsViewModel @Inject constructor(
 
     suspend fun exportAllClips(): List<ClipEntity> =
         withContext(Dispatchers.IO) { repository.getAllEntities() }
-
-    /**
-     * Streams the full clip set to the app's cache directory in [format] and
-     * returns a FileProvider-backed [Uri] suitable for an
-     * [Intent.ACTION_SEND] chooser. Backed by the streaming export path so
-     * even a 50k-row history never materialises the entire document in a
-     * single String.
-     */
-    suspend fun exportAllClipsToShareUri(format: ExportFormat): Uri? =
-        withContext(Dispatchers.IO) {
-            try {
-                val clips = repository.getAllEntities()
-                ClipExporter.exportClipsStream(clips, format, context)
-            } catch (e: Exception) {
-                Log.e(TAG, "exportAllClipsToShareUri($format) failed", e)
-                null
-            }
-        }
 
     suspend fun importClips(clips: List<ClipEntity>): Int = withContext(Dispatchers.IO) {
         try {

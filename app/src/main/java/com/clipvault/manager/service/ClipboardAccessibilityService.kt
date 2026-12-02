@@ -83,9 +83,12 @@ class ClipboardAccessibilityService : AccessibilityService() {
             when (event.eventType) {
                 AccessibilityEvent.TYPE_VIEW_CLICKED,
                 AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
-                    val text = event.text?.joinToString(" ")?.lowercase().orEmpty()
-                    if (text.contains("copy") || text.contains("paste") ||
-                        text.contains("cut") || text.contains("select all")) {
+                    // `event.text` is the clicked view's label — for the
+                    // system selection toolbar that is localised by the device
+                    // locale, so this must not be an English-only match (see
+                    // ClipboardActionLabels).
+                    val text = event.text?.joinToString(" ").orEmpty()
+                    if (ClipboardActionLabels.isCopyAction(text)) {
                         attemptRead(reason = "copy-action")
                     }
                 }

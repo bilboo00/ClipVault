@@ -18,6 +18,9 @@ import java.io.File
  */
 object ClipUtils {
 
+    /** Plain text of the current primary clip plus its sensitivity flag. */
+    data class ClipboardSnapshot(val text: String, val isSensitive: Boolean)
+
     /**
      * True when the producing app marked this clip as sensitive via
      * `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+ password managers set
@@ -39,6 +42,35 @@ object ClipUtils {
 
     /** Mirror of `android.content.ClipDescription.EXTRA_IS_SENSITIVE` (API 33). */
     private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+
+    /**
+     * One read of the current primary clip: its plain text plus whether the
+     * producing app marked it sensitive.
+     *
+     * Every code path that persists a clipboard entry must go through here, so
+     * the `EXTRA_IS_SENSITIVE` check can't be forgotten on a new capture site
+     * (the tile / bubble launch path once bypassed it entirely).
+     *
+     * Returns null when there is no primary clip, it holds no items, or the
+     * clipboard manager is unavailable.
+     */
+    fun readPrimaryClip(context: Context): ClipboardSnapshot? {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return null
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        val item = clip.getItemAt(0) ?: return null
+        // Prefer the item's plain-text payload. An item that only carries a URI
+        // (image / file share) coerces to its "content://…" string, which is
+        // not clipboard text — persisting it litters history with URI junk.
+        // Image capture belongs to ClipboardMonitorService, which copies the
+        // actual bytes instead.
+        val text = item.text?.toString() ?: run {
+            if (item.uri != null) return null
+            item.coerceToText(context)?.toString()
+        } ?: return null
+        return ClipboardSnapshot(text = text, isSensitive = isMarkedSensitive(clip))
+    }
 
     private fun imageUriFor(context: Context, imagePath: String): android.net.Uri? =
         if (File(imagePath).exists()) {
